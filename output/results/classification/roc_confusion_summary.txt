@@ -1,0 +1,6 @@
+ROC / Confusion Matrix Summary
+========================================
+Logistic Regression  AUC=0.600  TP=252  FP=7584  FN=303  TN=17457
+Random Forest        AUC=0.591  TP=171  FP=5784  FN=384  TN=19257
+GBT                  AUC=0.574  TP=90  FP=2798  FN=465  TN=22243
+GBT (tuned)          AUC=0.604  TP=276  FP=8525  FN=279  TN=16516

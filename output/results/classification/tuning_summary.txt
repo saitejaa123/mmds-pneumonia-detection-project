@@ -1,0 +1,11 @@
+CrossValidator Hyperparameter Tuning — GBT
+==================================================
+Grid: maxIter in {20, 50}, maxDepth in {3, 5}
+Folds: 2 (evaluator: areaUnderROC on training split)
+
+Best parameters: {'maxDepth': 3, 'maxIter': 50, 'stepSize': 0.1}
+
+Model               AUC    Acc     F1
+----------------------------------------
+GBT (baseline)    0.574  0.873  0.913
+GBT (tuned)       0.604  0.656  0.774

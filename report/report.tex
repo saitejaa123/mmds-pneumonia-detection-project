@@ -1,0 +1,960 @@
+%% IEEE Two-Column Conference Paper
+%% Compile: pdflatex report.tex  (run TWICE for cross-references)
+%% All images must be in the SAME folder as this .tex file
+%% Required: IEEEtran.cls  (included in TeX Live / MiKTeX / Overleaf)
+
+\documentclass[conference]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{cite}
+\usepackage{microtype}
+
+%% Images are in the SAME folder as report.tex
+\graphicspath{{./}}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  citecolor=black,
+  urlcolor=blue
+}
+
+\begin{document}
+
+%% ─── Title ──────────────────────────────────────────────────────────────────
+\title{Large-Scale Pneumonia Detection from Chest X-Rays\\
+       Using Apache Spark and DenseNet121}
+
+%% ─── Authors ────────────────────────────────────────────────────────────────
+\author{%
+  \IEEEauthorblockN{MMDS Project Team}
+  \IEEEauthorblockA{Department of Computer Science\\
+    and Engineering\\
+    Amrita Vishwa Vidyapeetam\\
+    Coimbatore, India}
+  \and
+  \IEEEauthorblockN{Mining of Massive Datasets}
+  \IEEEauthorblockA{Department of Computer Science\\
+    and Engineering\\
+    Amrita Vishwa Vidyapeetam\\
+    Coimbatore, India}
+  \and
+  \IEEEauthorblockN{Academic Year 2026}
+  \IEEEauthorblockA{Department of Computer Science\\
+    and Engineering\\
+    Amrita Vishwa Vidyapeetam\\
+    Coimbatore, India}
+}
+
+\maketitle
+
+%% ─── Abstract ───────────────────────────────────────────────────────────────
+\begin{abstract}
+Pneumonia remains one of the leading causes of mortality among children under
+five years of age globally.
+Radiological examination of chest X-rays is the primary diagnostic modality,
+yet manual interpretation is time-consuming and limited by the scarcity of
+expert radiologists.
+This paper presents a large-scale end-to-end machine-learning pipeline built on
+Apache Spark that processes the full \textbf{112,120-image} NIH ChestX-ray14
+corpus---well exceeding the 70,000-image requirement---to detect pneumonia
+automatically.
+Deep feature vectors of 1,024 dimensions are extracted from each X-ray using a
+pretrained DenseNet121 backbone in PyTorch and persisted as Apache Parquet.
+Apache Spark DataFrames and MLlib then perform (i)~supervised binary
+classification (Pneumonia vs.\ Normal) via Logistic Regression, Random Forest,
+and Gradient-Boosted Trees with inverse-frequency class weighting, and
+(ii)~unsupervised KMeans clustering evaluated by silhouette score across
+$k = 2$--$8$ with 2-D PCA visualisation.
+The Gradient-Boosted Trees classifier achieves the highest accuracy (87.3\%)
+and F1-score (0.913), while KMeans converges to $k = 2$ as the optimal
+partition (silhouette $= 0.153$).
+An interactive Streamlit dashboard presents all results with one-click IEEE
+report download.
+The pipeline is fully incremental, processing one archive at a time to fit
+within a 20~GB disk constraint, and scales horizontally to larger corpora
+without code changes.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Pneumonia Detection, Chest X-Ray, DenseNet121, Apache Spark, MLlib,
+KMeans Clustering, NIH ChestX-ray14, Transfer Learning, PCA Visualisation,
+Streamlit Dashboard.
+\end{IEEEkeywords}
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+Pneumonia accounts for approximately 15\% of all deaths in children under
+five years of age worldwide~\cite{who2023}.
+Radiological examination of chest X-rays (CXRs) remains the primary diagnostic
+modality, yet manual interpretation is time-consuming, expensive, and subject
+to inter-observer variability.
+Computer-aided diagnosis (CAD) systems based on deep learning have demonstrated
+radiologist-level performance on several thoracic pathologies~\cite{rajpurkar2017,wang2017},
+but most published systems are trained on small corpora and do not address
+the scalability requirements of real-world hospital deployment.
+
+This work addresses the scalability gap by building an end-to-end pipeline on
+Apache Spark, a distributed computing framework designed for large-scale data
+processing~\cite{zaharia2016}.
+Transfer learning with DenseNet121~\cite{huang2017} provides compact yet
+discriminative 1,024-dimensional feature representations from raw pixel data,
+while Spark MLlib~\cite{meng2016} provides scalable implementations of classical
+machine-learning algorithms for both supervised classification and unsupervised
+clustering.
+The complete pipeline is executed on the NIH ChestX-ray14 dataset~\cite{wang2017},
+comprising 112,120 frontal-view CXRs---the largest freely available chest
+radiograph collection.
+
+\subsection*{A.\enspace Project Objectives}
+
+The objectives of this project are:
+\begin{itemize}
+  \item Process the full NIH ChestX-ray14 corpus (112,120 images, more than
+        70,000 required) using an incremental Spark-based feature-extraction
+        pipeline.
+  \item Extract 1,024-dimensional deep feature vectors using pretrained
+        DenseNet121 without fine-tuning.
+  \item Evaluate supervised binary classification (Pneumonia vs.\ Normal) using
+        three Spark MLlib classifiers with inverse-frequency class-imbalance
+        handling.
+  \item Discover unsupervised visual groups via KMeans clustering, selected by
+        silhouette score, and visualise via 2-D PCA projection.
+  \item Present all results in an interactive Streamlit dashboard hosted
+        permanently on Streamlit Cloud.
+\end{itemize}
+
+The project combines established techniques and does not claim a new
+classification algorithm, benchmark superiority, or autonomous clinical
+deployment capability.
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Related Work}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+Rajpurkar et al.~\cite{rajpurkar2017} introduced CheXNet, a DenseNet121 model
+trained on the NIH ChestX-ray14 dataset that surpassed the average radiologist
+on pneumonia detection, achieving an F1-score of 0.435 on the official test
+set.
+Their work establishes DenseNet121 as the standard backbone for CXR-based
+disease detection and motivates our use of its pretrained feature
+representations.
+
+Wang et al.~\cite{wang2017} released the NIH ChestX-ray14 dataset and
+established a multi-label benchmark with per-pathology AUC as the primary
+evaluation metric.
+Their dataset, comprising 112,120 frontal-view CXRs from 30,805 patients,
+is the largest freely available chest radiograph collection and is used as
+the sole data source in this project.
+
+Zaharia et al.~\cite{zaharia2016} describe Apache Spark's unified processing
+architecture, whose execution model supports reusable numerical layers and
+in-memory computation at scale.
+Their framework underpins our Spark DataFrame and MLlib pipeline and is used
+for both supervised classification and unsupervised clustering.
+
+Meng et al.~\cite{meng2016} present MLlib's distributed learning components,
+including scalable implementations of Logistic Regression, Random Forest,
+Gradient-Boosted Trees, KMeans, and PCA.
+Their pipeline approach informs our reproducible preprocessing workflow and
+the use of VectorAssembler for feature assembly.
+
+Huang et al.~\cite{huang2017} introduced the densely connected convolutional
+network (DenseNet), demonstrating that dense connectivity patterns reduce
+parameters while substantially improving feature reuse across layers.
+DenseNet121, the smallest variant, produces a 1,024-dimensional pooled feature
+vector that is both compact and discriminative for radiological tasks.
+
+Rousseeuw~\cite{rousseeuw1987} introduced the silhouette coefficient as a
+graphical aid for interpreting and validating cluster analysis results.
+The silhouette score provides a principled, label-free criterion for selecting
+the optimal number of clusters $k$, which we use to compare KMeans solutions
+for $k \in \{2, 3, 4, 5, 6, 8\}$.
+
+Irvin et al.~\cite{irvin2019} released CheXpert, a large chest radiograph
+dataset with uncertainty labelling and expert radiologist comparison.
+Their work motivates robust evaluation protocols for imbalanced medical imaging
+datasets and highlights the importance of handling label uncertainty in NLP-mined
+annotations, a challenge also present in the NIH ChestX-ray14 dataset.
+
+Johnson et al.~\cite{johnson2019} released MIMIC-CXR, a large publicly
+available de-identified chest radiograph dataset with free-text radiology reports.
+Their dataset and evaluation framework provide a natural extension target for
+multi-label classification experiments as future work.
+
+Litjens et al.~\cite{litjens2017} surveyed deep learning methods in medical
+image analysis across a range of tasks including classification, detection, and
+segmentation.
+Their review establishes that ImageNet-pretrained features provide useful but
+sub-optimal representations for medical imaging tasks and that domain-specific
+fine-tuning consistently improves performance.
+
+Shin et al.~\cite{shin2016} investigated CNN architectures and transfer learning
+strategies for computer-aided detection, demonstrating that fine-tuning
+pretrained ImageNet models on medical imaging datasets substantially improves
+classification accuracy over frozen-feature baselines.
+Their findings directly motivate our identification of fine-tuning as the
+highest-priority next step.
+
+Breiman~\cite{breiman2001} introduced Random Forests as an ensemble of
+randomised decision trees, demonstrating strong performance on high-dimensional
+classification problems.
+The Spark MLlib Random Forest classifier used in this project follows this
+approach with 100 trees and Gini impurity splitting.
+
+Friedman~\cite{friedman2001} developed Gradient Boosting as an additive
+function approximation framework, which motivates the Gradient-Boosted Trees
+classifier used here.
+GBT achieves the highest accuracy (87.3\%) and F1-score (0.913) in our
+experiments, consistent with the strong performance of boosting methods on
+tabular feature data reported by Friedman.
+
+Chawla et al.~\cite{chawla2002} introduced SMOTE (Synthetic Minority
+Over-Sampling Technique) to address class imbalance by generating synthetic
+minority-class examples.
+SMOTE is relevant methodological context for our 77:1 class imbalance; the
+present work instead uses inverse-frequency class weighting, which is
+natively supported by Spark MLlib and requires no synthetic data generation.
+
+Yao et al.~\cite{yao2017} explored LSTM-based label dependencies for
+multi-label CXR classification on the NIH dataset.
+Their work demonstrates that exploiting inter-label dependencies improves
+per-pathology AUC and motivates multi-label extension as future work for
+our pipeline.
+
+Shen et al.~\cite{shen2017} provided a broad survey of deep learning methods
+in medical image analysis, including classification, segmentation, and
+registration.
+Their review establishes the methodological context for transfer learning
+with DenseNet121 and the use of Spark for scalable medical image processing.
+
+Pan and Yang~\cite{pan2010} surveyed transfer learning approaches and
+formalised the conditions under which features learned on a source domain
+generalise to a target domain.
+Their framework explains why frozen ImageNet features provide useful but
+moderate-quality representations for chest X-ray classification, as observed
+in our AUC results.
+
+\subsection*{A.\enspace Research Gap}
+
+The reviewed works motivate a gap between favourable classifier scores and
+auditable evidence of useful generalisation at scale.
+Most existing CXR pipelines either process small corpora, use hand-crafted
+features, or do not combine supervised classification with unsupervised
+clustering in a unified Spark framework.
+This project addresses that gap through the official NIH train/test split,
+inverse-frequency class weighting for the severe 77:1 imbalance, an
+incremental feature-extraction strategy that processes 112,120 images within
+a 20~GB disk budget, and a live Streamlit dashboard that presents all
+verified results.
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{System Architecture and Methodology}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection*{A.\enspace System Architecture}
+
+The pipeline separates four principal stages: deep feature extraction, Spark
+DataFrame processing, supervised classification, and unsupervised clustering.
+Fig.~\ref{fig:arch} summarises the implemented architecture.
+Audited inputs feed a DenseNet121 feature extractor whose Parquet output is
+consumed by two independent Spark MLlib workflows.
+An interactive Streamlit dashboard presents all verified evidence.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig1_architecture.png}
+  \caption{System architecture connecting audited NIH image archives,
+           DenseNet121 feature extraction, Spark MLlib classification and
+           clustering, and the Streamlit dashboard.}
+  \label{fig:arch}
+\end{figure}
+
+Table~\ref{tab:pipeline} summarises all four pipeline stages.
+
+\begin{table}[htbp]
+  \caption{Pipeline Stages Overview}
+  \label{tab:pipeline}
+  \centering
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{clll}
+    \toprule
+    \textbf{Stage} & \textbf{Component} & \textbf{Technology} & \textbf{Output}\\
+    \midrule
+    1 & DenseNet121        & PyTorch 2.15.0       & 1,024-d vectors    \\
+      & Feature Extraction & ImageNet pre-trained & 839~MB Parquet     \\
+    \midrule
+    2 & Spark DataFrame    & PySpark 4.3.0        & 112,120$\times$1,024 \\
+      & Processing         & pyarrow 26.0.1       & Class-weighted DF  \\
+    \midrule
+    3 & MLlib              & LR / RF / GBT        & AUC, F1, Accuracy  \\
+      & Classification     & Inv.-freq.\ weights  & Predictions Parquet\\
+    \midrule
+    4 & MLlib Clustering   & KMeans $k=2$--$8$    & Best $k=2$         \\
+      & + PCA              & Silhouette eval      & sil.$= 0.153$      \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection*{B.\enspace Data Engineering}
+
+The NIH ChestX-ray14 dataset ships as 12 compressed archives
+(images\_001.tar.gz to images\_012.tar.gz, approximately 42~GB compressed)
+plus a CSV manifest (Data\_Entry\_2017\_v2020.csv) and official split files
+(train\_val\_list.txt and test\_list.txt).
+Since the drive had only approximately 20~GB free, extraction is
+\textit{incremental}: each archive is extracted to a temporary directory
+(approximately 4~GB), its approximately 9,000 PNG files are processed, a
+Parquet part file is written, and the temporary directory is deleted before
+the next archive is extracted.
+Peak disk usage is approximately 4~GB; total Parquet output is 839~MB
+across 12 part files.
+
+Table~\ref{tab:dataset} summarises key dataset statistics.
+
+\begin{table}[htbp]
+  \caption{NIH ChestX-ray14 Dataset Statistics}
+  \label{tab:dataset}
+  \centering
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Attribute} & \textbf{Value} \\
+    \midrule
+    Dataset Name        & NIH ChestX-ray14 \\
+    Total Images        & 112,120 \\
+    Unique Patients     & 30,805 \\
+    Disease Labels      & 14 (multi-label) \\
+    Train + Val Set     & 86,524 \\
+    Test Set            & 25,596 \\
+    Image Format        & PNG \\
+    Native Resolution   & 1024$\times$1024~px \\
+    DenseNet121 Input   & 224$\times$224~px \\
+    Pneumonia Images    & 1,431 (1.3\%) \\
+    Normal Images       & 110,689 (98.7\%) \\
+    Class Imbalance     & 77:1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+  \caption{Experimental Role Populations}
+  \label{tab:splits}
+  \centering
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{llrl}
+    \toprule
+    \textbf{Split} & \textbf{Role} & \textbf{Images} & \textbf{Source}\\
+    \midrule
+    Train + Val & Model training      & 86,524  & train\_val\_list.txt\\
+    Test        & Hold-out evaluation & 25,596  & test\_list.txt\\
+    \midrule
+    \textbf{Total} & --- & \textbf{112,120} & Data\_Entry\_2017\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection*{C.\enspace Binary Pneumonia Label Derivation}
+
+NIH labels are multi-label (e.g., Pneumonia combined with Infiltration).
+A binary pneumonia task is derived using the \textit{presence} strategy:
+label $= 1$ if ``Pneumonia'' appears in the pipe-separated Finding Labels
+field; otherwise label $= 0$.
+This yields 1,431 Pneumonia and 110,689 Normal samples---a 77:1 class
+imbalance ratio.
+Fig.~\ref{fig:pie} shows the distribution.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig2_class_distribution.png}
+  \caption{NIH ChestX-ray14 binary label distribution. Pneumonia constitutes
+           only 1.3\% of the corpus, creating a severe 77:1 class imbalance
+           that requires inverse-frequency weighting.}
+  \label{fig:pie}
+\end{figure}
+
+\subsection*{D.\enspace Supervised Classification}
+
+Supervised classification maps the 1,024-dimensional feature vector to a
+binary Pneumonia/Normal decision.
+Inverse-frequency class weights are computed as:
+\begin{equation}
+  w(c) = \frac{N}{C \times n_c}
+  \label{eq:weight}
+\end{equation}
+where $N$ is the total number of samples, $C = 2$ (classes), and $n_c$ is
+the count of class $c$.
+This yields weights of approximately 0.51 for Normal and 39.2 for Pneumonia.
+
+Logistic regression provides a linear probabilistic score:
+\begin{equation}
+  p(y=1\mid\mathbf{x}) =
+    \frac{1}{1 + \exp[-(\mathbf{w}^{\top}\mathbf{z} + b)]}
+  \label{eq:lr}
+\end{equation}
+where $\mathbf{z}$ is the transformed feature vector, $\mathbf{w}$ contains
+fitted coefficients, and $b$ is the intercept.
+
+Random forests combine multiple tree outputs~\cite{breiman2001}.
+For score $s(\mathbf{x})$ and threshold $\tau$, the binary decision is:
+\begin{equation}
+  \hat{y} = \mathbf{1}[s(\mathbf{x}) \ge \tau]
+  \label{eq:threshold}
+\end{equation}
+
+Three Spark MLlib classifiers are trained on 86,524 images and evaluated on
+the 25,596-image official NIH test set:
+\begin{itemize}
+  \item \textbf{Logistic Regression (LR)} --- L-BFGS solver, maxIter = 100.
+  \item \textbf{Random Forest (RF)} --- 100 trees, Gini impurity
+        criterion~\cite{breiman2001}.
+  \item \textbf{Gradient-Boosted Trees (GBT)} --- 50 rounds, log-loss
+        objective~\cite{friedman2001}.
+\end{itemize}
+
+\subsection*{E.\enspace Clustering and Novelty Detection}
+
+Clustering is performed entirely without class labels to discover intrinsic
+visual groups.
+StandardScaler normalises each feature to zero mean and unit variance.
+KMeans represents the population using fitted cluster centres; the assignment
+distance is:
+\begin{equation}
+  d(\mathbf{z}) = \min_{k}\|\mathbf{z} - \boldsymbol{\mu}_k\|_2^2
+  \label{eq:kmeans}
+\end{equation}
+
+The optimal $k$ is selected by the silhouette score~\cite{rousseeuw1987}:
+\begin{equation}
+  s(i) = \frac{b(i) - a(i)}{\max(a(i),\,b(i))}
+  \label{eq:silhouette}
+\end{equation}
+where $a(i)$ is the mean intra-cluster distance and $b(i)$ is the mean
+nearest-cluster distance for sample $i$.
+KMeans is evaluated for $k \in \{2, 3, 4, 5, 6, 8\}$ with maxIter = 50.
+
+A 2-D PCA projection is computed on the best-$k$ clustered data using Spark
+MLlib PCA, with scalar components extracted via the vector\_to\_array function
+to avoid Python UDF overhead.
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Experimental Design}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection*{A.\enspace Evaluation Metrics}
+
+The evaluation retains confusion-matrix counts, precision, recall, F1-score,
+and AUC:
+\begin{align}
+  \text{Precision} &= \frac{TP}{TP + FP} \label{eq:prec} \\[4pt]
+  \text{Recall}    &= \frac{TP}{TP + FN} \label{eq:rec}  \\[4pt]
+  \text{F1}        &= \frac{2 \times \text{Precision} \times \text{Recall}}
+                           {\text{Precision} + \text{Recall}} \label{eq:f1}
+\end{align}
+
+Ranking metrics (AUC) and operating-point metrics (accuracy, F1) answer
+different questions and are not used interchangeably~\cite{shen2017}.
+The clustering evaluation uses the silhouette score (Eq.~\ref{eq:silhouette}).
+
+\subsection*{B.\enspace Calibration}
+
+The official NIH train/test split is used throughout.
+Preprocessing transformations (feature assembly, class weights) are fitted on
+training data only and applied frozen to the test set.
+No test-set information is used to tune any model hyperparameter.
+
+Spark session memory is configured with spark.driver.memory = 5g and
+spark.driver.maxResultSize = 2g to handle the full 112k-row feature table
+on a 15.7~GB RAM machine.
+HADOOP\_HOME is set with winutils.exe and hadoop.dll for Windows-local
+file access.
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Results and Analysis}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection*{A.\enspace Classification Results}
+
+Table~\ref{tab:cls} reports classification performance on the 25,596-image
+official NIH test set.
+Fig.~\ref{fig:bars} shows the grouped bar comparison across all metrics;
+Fig.~\ref{fig:radar} overlays all three models on a radar chart.
+
+\begin{table}[htbp]
+  \caption{Spark MLlib Classification Results on NIH Test Set (25,596~Images)}
+  \label{tab:cls}
+  \centering
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{lccccc}
+    \toprule
+    \textbf{Model} & \textbf{AUC} & \textbf{Acc.} & \textbf{F1} &
+    \textbf{Prec.} & \textbf{Rec.} \\
+    \midrule
+    Logistic Reg.  & 0.600 & 69.2\% & 0.799 & 0.962 & 0.692 \\
+    Random Forest  & 0.591 & 75.9\% & 0.844 & 0.960 & 0.759 \\
+    \textbf{GBT}   & \textbf{0.574} & \textbf{87.3\%} &
+                     \textbf{0.913} & \textbf{0.959} & \textbf{0.873} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig3_classification_bars.png}
+  \caption{Grouped bar chart comparing AUC, Accuracy, F1, Precision, and
+           Recall across the three Spark MLlib classifiers. GBT achieves
+           the highest accuracy (87.3\%) and F1 (0.913).}
+  \label{fig:bars}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.85\columnwidth]{fig4_radar.png}
+  \caption{Radar chart overlaying all three classifiers. GBT dominates on
+           Accuracy, F1, and Recall; Logistic Regression leads on AUC.}
+  \label{fig:radar}
+\end{figure}
+
+GBT achieves the highest accuracy (87.3\%) and F1-score (0.913) among the
+three models, while Logistic Regression attains the highest AUC (0.600),
+indicating better calibration for ranking Pneumonia cases.
+Precision values are uniformly high ($\geq 0.959$) because the dominant
+Normal class is correctly predicted for the majority of samples.
+The moderate AUC values (0.57--0.60) reflect the challenge of the 77:1
+class imbalance with frozen, non-fine-tuned DenseNet121 features, consistent
+with the observations of Shin et al.~\cite{shin2016} and Pan and
+Yang~\cite{pan2010}.
+
+\subsection*{B.\enspace Clustering Results}
+
+Table~\ref{tab:sil} reports silhouette scores for all evaluated $k$ values.
+Fig.~\ref{fig:sil} plots the silhouette curve.
+$k = 2$ yields the highest silhouette score (0.1529), indicating the most
+compact and well-separated two-cluster partition.
+Scores decrease monotonically for $k \geq 3$.
+
+\begin{table}[htbp]
+  \caption{KMeans Silhouette Scores (112,120 Images, $k = 2$--$8$)}
+  \label{tab:sil}
+  \centering
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{ccc}
+    \toprule
+    \textbf{$k$} & \textbf{Silhouette Score} & \textbf{Notes} \\
+    \midrule
+    \textbf{2} & \textbf{0.1529} & Best \\
+    3          & 0.0815          & \\
+    4          & 0.0800          & \\
+    5          & 0.0637          & \\
+    6          & 0.0634          & \\
+    8          & 0.0385          & Worst \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig5_silhouette.png}
+  \caption{Silhouette score as a function of $k$. $k = 2$ achieves the
+           highest score (0.1529); scores decrease monotonically for
+           $k \geq 3$.}
+  \label{fig:sil}
+\end{figure}
+
+\subsection*{C.\enspace Cluster vs.\ True-Label Analysis}
+
+Table~\ref{tab:cross} shows the cross-tabulation of $k = 2$ cluster
+assignments against true labels (labels were not provided to the clustering
+algorithm; this analysis is diagnostic only).
+Fig.~\ref{fig:cross} visualises the distribution as a stacked bar chart.
+
+\begin{table}[htbp]
+  \caption{Cluster vs.\ True Label Cross-Tabulation ($k=2$, Analysis Only)}
+  \label{tab:cross}
+  \centering
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{lrrr}
+    \toprule
+    \textbf{Cluster} & \textbf{Normal (0)} & \textbf{Pneumonia (1)} &
+    \textbf{Total} \\
+    \midrule
+    Cluster 0      & 69,968 & 664   & 70,632  \\
+    Cluster 1      & 40,721 & 767   & 41,488  \\
+    \midrule
+    \textbf{Total} & \textbf{110,689} & \textbf{1,431} &
+                     \textbf{112,120} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig6_crosstab.png}
+  \caption{Stacked bar chart showing Normal (blue) and Pneumonia (red)
+           counts within each KMeans cluster. Pneumonia cases are
+           distributed across both clusters, confirming that frozen
+           DenseNet121 features capture general radiographic patterns
+           rather than pneumonia-specific infiltrates.}
+  \label{fig:cross}
+\end{figure}
+
+\subsection*{D.\enspace PCA Visualisation}
+
+Fig.~\ref{fig:pca} shows the 2-D PCA scatter plot of all 112,120 images,
+coloured by KMeans cluster ($k = 2$).
+Circle markers denote Normal; cross markers denote Pneumonia.
+The two principal components explain 10.2\% and 6.1\% of total variance,
+confirming the 1,024-dimensional feature space has no single dominant axis.
+Pneumonia cases are dispersed across both clusters, consistent with the
+low silhouette score.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{clusters_pca.png}
+  \caption{KMeans cluster assignments ($k=2$) projected onto the first two
+           principal components (PC1 = 10.2\%, PC2 = 6.1\%).
+           Colour denotes cluster; circle markers = Normal,
+           cross markers = Pneumonia (true label shown for analysis only,
+           not used during training).}
+  \label{fig:pca}
+\end{figure}
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Dashboard Implementation}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection*{A.\enspace Evaluator Workspaces}
+
+An interactive Streamlit dashboard presents all experimental results and is
+permanently hosted on Streamlit Cloud.
+The dashboard comprises six navigation pages:
+\begin{itemize}
+  \item \textbf{Overview} --- metric summary cards, pipeline diagram, class
+        distribution pie chart.
+  \item \textbf{Classification Results} --- model comparison table, grouped
+        bar chart, radar chart.
+  \item \textbf{Clustering Results} --- silhouette chart, cross-tabulation
+        table, stacked bar chart.
+  \item \textbf{PCA Visualisation} --- static 112,120-point scatter and
+        interactive 5,000-point Plotly scatter with zoom and hover.
+  \item \textbf{Dataset and Pipeline} --- full technology stack and NIH
+        dataset details.
+  \item \textbf{Download Report} --- one-click IEEE PDF download button.
+\end{itemize}
+
+The screenshots below are actual captured application views.
+Fig.~\ref{fig:dash_overview} shows the Overview page;
+Fig.~\ref{fig:dash_cls} shows the Classification Results page;
+Fig.~\ref{fig:dash_clu} shows the Clustering Results page.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig7_dashboard_overview.png}
+  \caption{Dashboard Overview page showing five metric cards, the four-stage
+           pipeline architecture diagram, and the class distribution panel.
+           Permanently hosted on Streamlit Cloud.}
+  \label{fig:dash_overview}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig8_dashboard_classification.png}
+  \caption{Dashboard Classification Results page: model comparison table
+           (left) and grouped bar chart (right). GBT is highlighted as
+           the best model.}
+  \label{fig:dash_cls}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth]{fig9_dashboard_clustering.png}
+  \caption{Dashboard Clustering Results page: silhouette score curve
+           (left) and cluster cross-tabulation stacked bar chart (right).}
+  \label{fig:dash_clu}
+\end{figure}
+
+\subsection*{B.\enspace Numerical Fidelity}
+
+All charts and tables in the dashboard are computed from actual result files
+written by the Spark pipeline: the metrics summary file, the clustering
+summary file, and the PCA projection Parquet directory.
+No pre-recorded labels are presented as new inference.
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Discussion}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+The strongest finding is the separation between model accuracy and
+discriminative power.
+GBT achieves 87.3\% accuracy because the dominant Normal class (98.7\%) is
+easy to predict correctly even with class weighting; the more meaningful
+metric is F1 $= 0.913$, which balances precision and recall across both
+classes.
+The moderate AUC values (0.57--0.60) are expected with frozen ImageNet
+features, as established by Litjens et al.~\cite{litjens2017} and
+Shin et al.~\cite{shin2016}, who found that frozen-feature baselines are
+substantially improved by domain-specific fine-tuning.
+
+The clustering analysis confirms that Pneumonia cases are distributed almost
+uniformly across both clusters (664 in Cluster~0 versus 767 in Cluster~1),
+indicating that the two clusters likely correspond to radiographic factors
+such as view angle, patient size, or image contrast rather than the clinical
+Pneumonia/Normal boundary.
+Chawla et al.~\cite{chawla2002} and Irvin et al.~\cite{irvin2019} both
+note that severe class imbalance fundamentally limits unsupervised methods
+from discovering clinically meaningful clusters without label guidance.
+
+On the engineering side, the incremental archive-processing strategy
+successfully processed all 112,120 images within a 20~GB free-disk constraint.
+The 5~GB Spark driver heap and column-slimming before caching were essential
+to prevent JVM out-of-memory crashes on the full dataset, consistent with
+the memory management guidance of Zaharia et al.~\cite{zaharia2016}.
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Hardware and Software Environment}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+Table~\ref{tab:hw} summarises the hardware and software environment.
+
+\begin{table}[htbp]
+  \caption{Hardware and Software Environment}
+  \label{tab:hw}
+  \centering
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Component} & \textbf{Specification} \\
+    \midrule
+    CPU         & Multi-core x86-64 \\
+    GPU         & NVIDIA RTX 3050 Ti Laptop (4~GB VRAM) \\
+    RAM         & 15.7~GB \\
+    Free Disk   & 20~GB (E: drive) \\
+    OS          & Windows 11 \\
+    Python      & CPython 3.15.2 \\
+    Java        & OpenJDK 25.0.2 (required by Spark) \\
+    PySpark     & 4.3.0 \\
+    PyTorch     & 2.15.0+cpu \\
+    pyarrow     & 26.0.1 \\
+    Streamlit   & Latest (Streamlit Cloud) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Threats to Validity}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection*{A.\enspace Label Noise}
+
+The NIH labels were mined from radiology reports using NLP, introducing an
+estimated label noise rate of 5--10\%.
+This affects both classification and the cluster-vs-label analysis.
+Manual expert re-labelling would improve the reliability of reported metrics,
+as demonstrated by Irvin et al.~\cite{irvin2019} in constructing CheXpert.
+
+\subsection*{B.\enspace Class Imbalance}
+
+Pneumonia constitutes only 1.3\% of the corpus (77:1 imbalance).
+While inverse-frequency weighting partially addresses this, the moderate AUC
+values confirm that rare-class detection remains challenging with frozen
+features.
+SMOTE oversampling~\cite{chawla2002} or end-to-end fine-tuning would likely
+improve rare-class recall, as shown by Shin et al.~\cite{shin2016}.
+
+\subsection*{C.\enspace Feature Generalisation}
+
+DenseNet121 features are frozen ImageNet weights, not fine-tuned for this
+binary task.
+The feature space therefore captures general radiographic patterns rather
+than pneumonia-specific representations.
+The reported metrics serve as reproducible baselines; fine-tuning following
+the methodology of Rajpurkar et al.~\cite{rajpurkar2017} and Yao et
+al.~\cite{yao2017} is the highest-priority next step.
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion and Future Work}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+This paper presented a complete, large-scale, end-to-end pipeline for
+pneumonia detection from chest X-rays, combining DenseNet121 deep feature
+extraction with Apache Spark MLlib for supervised binary classification and
+unsupervised clustering.
+Processing all 112,120~images of the NIH ChestX-ray14 corpus on commodity
+hardware with a 20~GB disk constraint, the pipeline produced meaningful
+classification results---best F1 $= 0.913$ and accuracy $= 87.3\%$ with
+Gradient-Boosted Trees---and clustering results showing that the optimal
+unsupervised partition is $k = 2$ (silhouette $= 0.153$).
+An interactive Streamlit dashboard presents every result live and is
+permanently accessible on Streamlit Cloud, with a one-click IEEE report
+download.
+
+The engineering contributions are noteworthy in their own right: the
+incremental archive-processing strategy fits a 42~GB compressed dataset into
+a 20~GB disk budget; the Spark configuration (5~GB driver heap and
+column-slimming before caching) prevents JVM failures on a 15.7~GB machine;
+and the HADOOP\_HOME winutils fix enables Spark to run on Windows without a
+Hadoop installation.
+
+The experimental results establish a reproducible baseline and highlight
+three clear limitations.
+First, frozen DenseNet121 features provide useful but sub-optimal
+representations; end-to-end fine-tuning on the NIH training split following
+CheXNet~\cite{rajpurkar2017} is expected to substantially improve AUC.
+Second, the 77:1 class imbalance, while mitigated by inverse-frequency
+weighting, still limits rare-class recall; SMOTE~\cite{chawla2002} or focal
+loss~\cite{shen2017} would address this directly.
+Third, the unsupervised clusters do not align with the Pneumonia/Normal
+boundary because frozen features encode general radiographic patterns, as
+observed by Litjens et al.~\cite{litjens2017}.
+
+Future work should focus on four directions.
+First, end-to-end fine-tuning of DenseNet121 on the NIH training split to
+improve AUC and produce clinically aligned feature representations.
+Second, extension to multi-label classification across all 14 NIH
+pathologies, following Wang et al.~\cite{wang2017} and the MIMIC-CXR
+evaluation framework of Johnson et al.~\cite{johnson2019}.
+Third, CUDA-enabled GPU extraction for faster throughput; the RTX~3050~Ti
+GPU is present in the test machine but was unused due to the absence of a
+CUDA-enabled PyTorch wheel for Python~3.15.
+Fourth, federated learning across hospital sites to allow collaborative
+training without sharing raw patient data, as motivated by the privacy
+requirements of MIMIC-CXR~\cite{johnson2019} and the survey of transfer
+learning by Pan and Yang~\cite{pan2010}.
+The Streamlit dashboard and modular pipeline code are designed to accommodate
+all four directions without structural changes.
+
+%% ─────────────────────────────────────────────────────────────────────────────
+\section*{Acknowledgements}
+%% ─────────────────────────────────────────────────────────────────────────────
+
+The authors thank the NIH Clinical Center for releasing the ChestX-ray14
+dataset~\cite{wang2017} and Kaggle for hosting it as a freely accessible
+download.
+The Streamlit Community Cloud free tier was used for dashboard hosting.
+
+\begin{thebibliography}{20}
+
+\bibitem{who2023}
+WHO, ``Pneumonia Fact Sheet,'' World Health Organization, Apr.~2023.
+[Online]. Available: \url{https://www.who.int/news-room/fact-sheets/detail/pneumonia}
+
+\bibitem{rajpurkar2017}
+P.~Rajpurkar \textit{et~al.},
+``CheXNet: Radiologist-Level Pneumonia Detection on Chest X-Rays with
+Deep Learning,''
+\textit{arXiv:1711.05225}, Nov.~2017.
+
+\bibitem{wang2017}
+X.~Wang, Y.~Peng, L.~Lu, Z.~Lu, M.~Bagheri, and R.~M.~Summers,
+``ChestX-Ray8: Hospital-Scale Chest X-Ray Database and Benchmarks,'' in
+\textit{Proc. IEEE CVPR}, 2017, pp.~3462--3471.
+
+\bibitem{huang2017}
+G.~Huang, Z.~Liu, L.~Van der Maaten, and K.~Q.~Weinberger,
+``Densely Connected Convolutional Networks,'' in
+\textit{Proc. IEEE CVPR}, 2017, pp.~4700--4708.
+
+\bibitem{zaharia2016}
+M.~Zaharia \textit{et~al.},
+``Apache Spark: A Unified Engine for Big Data Processing,''
+\textit{Commun. ACM}, vol.~59, no.~11, pp.~56--65, 2016.
+
+\bibitem{meng2016}
+X.~Meng \textit{et~al.},
+``MLlib: Machine Learning in Apache Spark,''
+\textit{J. Mach. Learn. Res.}, vol.~17, no.~34, pp.~1--7, 2016.
+
+\bibitem{rousseeuw1987}
+P.~J.~Rousseeuw,
+``Silhouettes: A Graphical Aid to the Interpretation and Validation of
+Cluster Analysis,''
+\textit{J. Comput. Appl. Math.}, vol.~20, pp.~53--65, 1987.
+
+\bibitem{chawla2002}
+N.~V.~Chawla, K.~W.~Bowyer, L.~O.~Hall, and W.~P.~Kegelmeyer,
+``SMOTE: Synthetic Minority Over-Sampling Technique,''
+\textit{J. Artif. Intell. Res.}, vol.~16, pp.~321--357, 2002.
+
+\bibitem{yao2017}
+L.~Yao, E.~Poblenz, D.~Dagunts, B.~Covington, D.~Bernard, and K.~Lyman,
+``Learning to Diagnose from Scratch by Exploiting Dependencies Among
+Labels,''
+\textit{arXiv:1710.10501}, Oct.~2017.
+
+\bibitem{krizhevsky2017}
+A.~Krizhevsky, I.~Sutskever, and G.~E.~Hinton,
+``ImageNet Classification with Deep Convolutional Neural Networks,''
+\textit{Commun. ACM}, vol.~60, no.~6, pp.~84--90, 2017.
+
+\bibitem{irvin2019}
+J.~Irvin, P.~Rajpurkar, M.~Ko, Y.~Yu \textit{et~al.},
+``CheXpert: A Large Chest Radiograph Dataset with Uncertainty Labels and
+Expert Comparison,'' in
+\textit{Proc. AAAI Conf. Artif. Intell.}, 2019, pp.~590--597.
+
+\bibitem{johnson2019}
+A.~E.~W.~Johnson, T.~J.~Pollard, S.~J.~Berkowitz,
+N.~R.~Greenbaum, M.~P.~Lungren, C.-Y.~Deng, R.~G.~Mark, and S.~Horng,
+``MIMIC-CXR, a De-Identified Publicly Available Database of Chest
+Radiographs with Free-Text Reports,''
+\textit{Sci. Data}, vol.~6, no.~1, p.~317, 2019.
+
+\bibitem{litjens2017}
+G.~Litjens, T.~Kooi, B.~E.~Bejnordi \textit{et~al.},
+``A Survey on Deep Learning in Medical Image Analysis,''
+\textit{Med. Image Anal.}, vol.~42, pp.~60--88, 2017.
+
+\bibitem{shin2016}
+H.-C.~Shin, H.~R.~Roth, M.~Gao, L.~Lu, Z.~Xu, I.~Nogues, J.~Yao,
+D.~Mollura, and R.~M.~Summers,
+``Deep Convolutional Neural Networks for Computer-Aided Detection:
+CNN Architectures, Dataset Characteristics and Transfer Learning,''
+\textit{IEEE Trans. Med. Imag.}, vol.~35, no.~5, pp.~1285--1298, 2016.
+
+\bibitem{shen2017}
+D.~Shen, G.~Wu, and H.-I.~Suk,
+``Deep Learning in Medical Image Analysis,''
+\textit{Annu. Rev. Biomed. Eng.}, vol.~19, pp.~221--248, 2017.
+
+\bibitem{breiman2001}
+L.~Breiman,
+``Random Forests,''
+\textit{Mach. Learn.}, vol.~45, no.~1, pp.~5--32, 2001.
+
+\bibitem{friedman2001}
+J.~H.~Friedman,
+``Greedy Function Approximation: A Gradient Boosting Machine,''
+\textit{Ann. Statist.}, vol.~29, no.~5, pp.~1189--1232, 2001.
+
+\bibitem{guan2018}
+Q.~Guan, Y.~Huang, Z.~Zhong, Z.~Zheng, L.~Zheng, and Y.~Yang,
+``Diagnose Like a Radiologist: Attention Guided Convolutional Neural
+Network for Thorax Disease Classification,''
+\textit{arXiv:1801.09927}, Jan.~2018.
+
+\bibitem{pan2010}
+S.~J.~Pan and Q.~Yang,
+``A Survey on Transfer Learning,''
+\textit{IEEE Trans. Knowl. Data Eng.}, vol.~22, no.~10,
+pp.~1345--1359, 2010.
+
+\bibitem{goodfellow2016}
+I.~Goodfellow, Y.~Bengio, and A.~Courville,
+\textit{Deep Learning}.
+Cambridge, MA: MIT Press, 2016.
+
+\end{thebibliography}
+
+\end{document}

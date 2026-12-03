@@ -1,0 +1,57 @@
+Pneumonia Detection — FP-Growth Pattern Mining Results
+============================================================
+Total images       : 112,120
+Pneumonia images   : 1,431  (1.3%)
+Normal images      : 110,689  (98.7%)
+Top features used  : 10 (ranked by std deviation)
+
+FP-Growth Results
+------------------------------------------------------------
+Full corpus   (min_sup=0.05): 1,122 itemsets, 963 rules
+Pneumonia sub (min_sup=0.10): 399 itemsets, 410 rules
+Normal sub    (min_sup=0.05): 1,120 itemsets, 947 rules
+
+Pattern Analysis
+------------------------------------------------------------
+Pneumonia-exclusive patterns (not in Normal): 0
+Normal-exclusive patterns    (not in Pneumonia): 721
+
+Top 15 Emerging Patterns (ranked by Growth Rate = sup_pneu / sup_norm)
+  Growth rate > 1.0 means the pattern is proportionally MORE common
+  in Pneumonia X-rays than in Normal X-rays.
+  (sup_norm floor = 0.05 for patterns absent from Normal list)
+
+  Itemset                                                     sup_pneu  sup_norm   growth
+  ----------------------------------------------------------------------------------------
+  ['f710_LOW', 'f736_LOW', 'f739_LOW', 'f758_LOW', 'f893_LOW']    0.1454    0.0750    1.94x
+  ['f1018_LOW', 'f710_LOW', 'f736_LOW', 'f739_LOW', 'f758_LOW', 'f893_LOW']    0.1188    0.0616    1.93x
+  ['f1018_LOW', 'f710_LOW', 'f736_LOW', 'f758_LOW', 'f893_LOW']    0.1412    0.0739    1.91x
+  ['f662_MED', 'f739_LOW', 'f758_LOW']                          0.1062    0.0558    1.90x
+  ['f710_LOW', 'f736_LOW', 'f739_LOW', 'f893_LOW']              0.1537    0.0815    1.89x
+  ['f1018_LOW', 'f710_LOW', 'f739_LOW', 'f758_LOW', 'f893_LOW']    0.1216    0.0646    1.88x
+  ['f710_LOW', 'f736_LOW', 'f758_LOW', 'f994_LOW']              0.1104    0.0588    1.88x
+  ['f1018_LOW', 'f710_LOW', 'f736_LOW', 'f739_LOW', 'f893_LOW']    0.1237    0.0663    1.86x
+  ['f710_LOW', 'f736_LOW', 'f758_LOW', 'f893_LOW']              0.1768    0.0950    1.86x
+  ['f1018_LOW', 'f710_LOW', 'f736_LOW', 'f739_LOW', 'f758_LOW']    0.1405    0.0755    1.86x
+  ['f736_LOW', 'f893_LOW', 'f975_MED']                          0.1111    0.0600    1.85x
+  ['f736_LOW', 'f739_LOW', 'f758_LOW', 'f994_LOW']              0.1440    0.0779    1.85x
+  ['f710_LOW', 'f739_LOW', 'f758_LOW', 'f893_LOW']              0.1488    0.0806    1.85x
+  ['f710_LOW', 'f736_LOW', 'f739_LOW', 'f758_LOW']              0.1740    0.0943    1.85x
+  ['f1018_LOW', 'f710_LOW', 'f736_LOW', 'f758_LOW']             0.1691    0.0917    1.84x
+
+Top 10 Association Rules from Pneumonia Subset
+  (ordered by confidence; lift > 1 means co-occurrence exceeds chance)
+  Antecedent                                       Consequent            conf   lift
+  -------------------------------------------------------------------------------------
+  ['f710_LOW', 'f893_LOW', 'f739_LOW', 'f1018_LOW', 'f758_LOW'] ['f736_LOW']         0.977  2.118
+  ['f710_LOW', 'f893_LOW', 'f739_LOW', 'f758_LOW'] ['f736_LOW']         0.977  2.117
+  ['f662_HIGH', 'f893_LOW', 'f1018_LOW', 'f758_LOW'] ['f736_LOW']         0.969  2.101
+  ['f710_LOW', 'f893_LOW', 'f1018_LOW', 'f758_LOW'] ['f736_LOW']         0.967  2.096
+  ['f710_LOW', 'f739_LOW', 'f1018_LOW', 'f758_LOW'] ['f736_LOW']         0.966  2.095
+  ['f893_LOW', 'f739_LOW', 'f1018_LOW', 'f758_LOW'] ['f736_LOW']         0.965  2.092
+  ['f994_LOW', 'f710_LOW', 'f758_LOW']             ['f736_LOW']         0.963  2.089
+  ['f710_LOW', 'f893_LOW', 'f739_LOW', 'f1018_LOW'] ['f736_LOW']         0.962  2.086
+  ['f710_LOW', 'f739_LOW', 'f1018_LOW', 'f736_LOW'] ['f758_LOW']         0.962  2.140
+  ['f710_LOW', 'f893_LOW', 'f739_LOW', 'f1018_LOW', 'f736_LOW'] ['f758_LOW']         0.960  2.137
+
+============================================================
